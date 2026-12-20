@@ -35,11 +35,11 @@ export async function POST(req: Request) {
 	}
 
 	const result = streamText({
-		model: "openai/gpt-5-nano",
+		model: "openai/gpt-6-luna",
 		maxOutputTokens: 800,
 		providerOptions: {
 			openai: {
-				reasoningEffort: "minimal",
+				reasoningEffort: "none",
 				textVerbosity: "low",
 				reasoningSummary: null,
 			},

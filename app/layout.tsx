@@ -43,8 +43,8 @@ export default function RootLayout({
 					</p>
 					<p>
 						Built with <A href="https://sdk.vercel.ai">Vercel AI SDK</A> &{" "}
-						<A href="https://developers.openai.com/api/docs/models/gpt-5-nano">
-							GPT 5-nano
+						<A href="https://developers.openai.com/api/docs/models/gpt-6-luna">
+							GPT-6 Luna
 						</A>
 					</p>
 					<p>
