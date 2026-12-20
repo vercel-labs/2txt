@@ -2,9 +2,13 @@
 
 import { useEffect, useRef, useState } from "react";
 import clsx from "clsx";
-import { IconAlertCircle, IconCopy, IconLoader2 } from "@tabler/icons-react";
+import {
+	IconAlertCircle,
+	IconCheck,
+	IconCopy,
+	IconLoader2,
+} from "@tabler/icons-react";
 import { useObject } from "@ai-sdk/react";
-import { toast } from "sonner";
 import Image from "next/image";
 import { z } from "zod";
 import { isSupportedImageType, schema } from "@/app/utils";
@@ -23,6 +27,7 @@ export default function Home() {
 	const [state, setState] = useState<State>({ status: "idle" });
 	const inputRef = useRef<HTMLInputElement>(null);
 	const imageUrlRef = useRef<string | null>(null);
+	const { copied: copiedAll, copy: copyAllText } = useCopy();
 
 	const { submit, object, stop } = useObject({
 		api: "/api",
@@ -166,10 +171,9 @@ export default function Home() {
 
 	function copyBoth() {
 		if (state.status !== "success") return;
-		navigator.clipboard.writeText(
+		copyAllText(
 			[state.result.description.trim(), state.result.text.trim()].join("\n\n")
 		);
-		toast.success("Copied to clipboard");
 	}
 
 	const imageUrl = state.status === "idle" ? undefined : state.imageUrl;
@@ -281,9 +285,17 @@ export default function Home() {
 							{state.status === "success" && state.result.text && (
 								<button
 									onClick={copyBoth}
-									className="w-full lg:w-auto rounded-md underline hover:no-underline hover:bg-gray-200 dark:hover:bg-gray-800 flex items-center gap-2"
+									className="w-full lg:w-auto rounded-md underline hover:no-underline hover:bg-gray-200 dark:hover:bg-gray-800 flex items-center gap-2 select-none"
 								>
-									<IconCopy className="size-4" /> Copy All
+									{copiedAll ? (
+										<>
+											<IconCheck className="size-4" /> Copied
+										</>
+									) : (
+										<>
+											<IconCopy className="size-4" /> Copy All
+										</>
+									)}
 								</button>
 							)}
 						</>
@@ -325,6 +337,26 @@ function toBase64(file: File | Blob): Promise<string> {
 	});
 }
 
+function useCopy() {
+	const [copied, setCopied] = useState(false);
+	const timeoutRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+
+	useEffect(() => {
+		return () => {
+			if (timeoutRef.current) clearTimeout(timeoutRef.current);
+		};
+	}, []);
+
+	function copy(text: string) {
+		navigator.clipboard.writeText(text);
+		setCopied(true);
+		if (timeoutRef.current) clearTimeout(timeoutRef.current);
+		timeoutRef.current = setTimeout(() => setCopied(false), 1500);
+	}
+
+	return { copied, copy };
+}
+
 function Section({
 	children,
 	content,
@@ -334,10 +366,7 @@ function Section({
 	content?: string;
 	finished: boolean;
 }) {
-	function copy() {
-		navigator.clipboard.writeText(content || "");
-		toast.success("Copied to clipboard");
-	}
+	const { copied, copy } = useCopy();
 
 	const loading = !content && !finished;
 
@@ -346,10 +375,10 @@ function Section({
 			{content && (
 				<button
 					className="float-right rounded-md p-1 hover:bg-gray-200 dark:hover:bg-gray-800 transition-colors ease-in-out"
-					onClick={copy}
-					aria-label="Copy to clipboard"
+					onClick={() => copy(content)}
+					aria-label={copied ? "Copied to clipboard" : "Copy to clipboard"}
 				>
-					<IconCopy />
+					{copied ? <IconCheck /> : <IconCopy />}
 				</button>
 			)}
 			<h2 className="font-semibold select-none text-gray-600 dark:text-gray-400">
