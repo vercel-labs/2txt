@@ -2,6 +2,7 @@
 	"name": "2txt",
 	"version": "0.1.0",
 	"private": true,
+	"packageManager": "pnpm@11.23.0",
 	"scripts": {
 		"dev": "next dev --turbopack",
 		"build": "next build",
@@ -17,7 +18,6 @@
 		"next": "16.2.12",
 		"react": "19.2.1",
 		"react-dom": "19.2.1",
-		"sonner": "^2.0.7",
 		"zod": "^4.1.13"
 	},
 	"devDependencies": {

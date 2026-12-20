@@ -1,7 +1,6 @@
 import type { Metadata } from "next";
 import { Geist_Mono } from "next/font/google";
 import "./globals.css";
-import { Toaster } from "sonner";
 import { Analytics } from "@vercel/analytics/react";
 import clsx from "clsx";
 
@@ -55,7 +54,6 @@ export default function RootLayout({
 					</p>
 				</footer>
 
-				<Toaster richColors theme="system" />
 				<Analytics />
 			</body>
 		</html>
