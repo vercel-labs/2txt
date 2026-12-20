@@ -1,9 +1,4 @@
-import {
-	createTextStreamResponse,
-	Output,
-	streamText,
-	toTextStream,
-} from "ai";
+import { createTextStreamResponse, Output, streamText, toTextStream } from "ai";
 import { isSupportedImageType, schema } from "@/app/utils";
 
 const systemPrompt = `Analyze this image for a fast alt-text and OCR utility.
@@ -30,13 +25,17 @@ export async function POST(req: Request) {
 	if (!isSupportedImageType(mediaType)) {
 		return new Response(
 			"Unsupported format. Only JPEG, PNG, GIF, and WEBP files are supported.",
-			{ status: 400 }
+			{ status: 400 },
 		);
 	}
 
 	const result = streamText({
 		model: "openai/gpt-6-luna",
 		maxOutputTokens: 800,
+		abortSignal: req.signal,
+		onError({ error }) {
+			console.error(error);
+		},
 		providerOptions: {
 			openai: {
 				reasoningEffort: "none",
