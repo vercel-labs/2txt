@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useEffectEvent, useRef, useState } from "react";
 import clsx from "clsx";
 import {
 	IconAlertCircle,
@@ -8,17 +8,15 @@ import {
 	IconCopy,
 	IconLoader2,
 } from "@tabler/icons-react";
-import { useObject } from "@ai-sdk/react";
 import Image from "next/image";
-import { z } from "zod";
-import { isSupportedImageType, schema } from "@/app/utils";
+import type { Extraction } from "./api/schema";
+import { extract } from "./extract";
+import { isSupportedImageType } from "./utils";
 import { track } from "@vercel/analytics";
-
-type Extraction = z.infer<typeof schema>;
 
 type State =
 	| { status: "idle" }
-	| { status: "loading"; imageUrl: string }
+	| { status: "loading"; imageUrl: string; result: Partial<Extraction> }
 	| { status: "success"; imageUrl: string; result: Extraction }
 	| { status: "error"; imageUrl?: string; message: string };
 
@@ -26,123 +24,86 @@ export default function Home() {
 	const [isDraggingOver, setIsDraggingOver] = useState(false);
 	const [state, setState] = useState<State>({ status: "idle" });
 	const inputRef = useRef<HTMLInputElement>(null);
-	const imageUrlRef = useRef<string | null>(null);
+	const uploadRef = useRef<{
+		controller: AbortController;
+		imageUrl: string;
+	} | null>(null);
 	const { copied: copiedAll, copy: copyAllText } = useCopy();
 
-	const { submit, object, stop } = useObject({
-		api: "/api",
-		schema,
-		onError: (error) => {
-			setState((prev) => {
-				if (prev.status !== "loading") return prev;
-				return {
-					status: "error",
-					imageUrl: prev.imageUrl,
-					message: formatErrorMessage(error),
-				};
-			});
-		},
-		onFinish: ({ object: result, error }) => {
-			setState((prev) => {
-				if (prev.status !== "loading") return prev;
-
-				if (!error && result) {
-					return {
-						status: "success",
-						imageUrl: prev.imageUrl,
-						result,
-					};
-				}
-
-				return {
-					status: "error",
-					imageUrl: prev.imageUrl,
-					message:
-						"Something went wrong while processing this image. Please try again.",
-				};
-			});
-		},
-	});
-
-	useEffect(() => {
-		return () => {
-			if (imageUrlRef.current) {
-				URL.revokeObjectURL(imageUrlRef.current);
-			}
-		};
-	}, []);
-
-	function revokeCurrentImage() {
-		if (imageUrlRef.current) {
-			URL.revokeObjectURL(imageUrlRef.current);
-			imageUrlRef.current = null;
-		}
+	function cancelUpload() {
+		const upload = uploadRef.current;
+		if (!upload) return;
+		upload.controller.abort();
+		URL.revokeObjectURL(upload.imageUrl);
+		uploadRef.current = null;
 	}
 
-	function failUpload(message: string) {
-		stop();
-		revokeCurrentImage();
-		setState({ status: "error", message });
-	}
+	useEffect(() => cancelUpload, []);
 
-	async function uploadImage(file?: File | Blob) {
+	async function uploadImage(file?: File) {
 		if (!file) return;
+		cancelUpload();
 
 		if (!isSupportedImageType(file.type)) {
-			return failUpload(
-				"Unsupported format. Only JPEG, PNG, GIF, and WEBP files are supported."
-			);
+			setState({
+				status: "error",
+				message:
+					"Unsupported format. Only JPEG, PNG, GIF, and WEBP files are supported.",
+			});
+			return;
 		}
-
-		if (file.size > 4.5 * 1024 * 1024) {
-			return failUpload("Image too large, maximum file size is 4.5MB.");
-		}
-
-		let base64: string;
-		try {
-			base64 = await toBase64(file);
-		} catch {
-			return failUpload("Failed to read image.");
-		}
-
-		// roughly 4.5MB in base64
-		if (base64.length > 6_464_471) {
-			return failUpload("Image too large, maximum file size is 4.5MB.");
-		}
-
-		stop();
-		revokeCurrentImage();
 
 		const imageUrl = URL.createObjectURL(file);
-		imageUrlRef.current = imageUrl;
+		const controller = new AbortController();
+		const { signal } = controller;
+		uploadRef.current = { controller, imageUrl };
+		setState({ status: "loading", imageUrl, result: {} });
 
-		setState({ status: "loading", imageUrl });
-		submit(base64);
+		try {
+			const result = await extract(file, signal, (partial) => {
+				if (!signal.aborted) {
+					setState({ status: "loading", imageUrl, result: partial });
+				}
+			});
+			if (!signal.aborted) setState({ status: "success", imageUrl, result });
+		} catch (error) {
+			if (!signal.aborted) {
+				setState({
+					status: "error",
+					imageUrl,
+					message: formatErrorMessage(error),
+				});
+			}
+		}
 	}
 
-	function handleDragLeave() {
-		setIsDraggingOver(false);
-	}
-
-	function handleDragOver(e: DragEvent) {
-		setIsDraggingOver(true);
-		e.preventDefault();
-		e.stopPropagation();
-		if (e.dataTransfer) e.dataTransfer.dropEffect = "copy";
-	}
-
-	async function handleDrop(e: DragEvent) {
-		track("Drop");
-
-		e.preventDefault();
-		e.stopPropagation();
-		setIsDraggingOver(false);
-
-		const file = e.dataTransfer?.files?.[0];
-		uploadImage(file);
-	}
+	const onUpload = useEffectEvent(uploadImage);
 
 	useEffect(() => {
+		function handleDragLeave() {
+			setIsDraggingOver(false);
+		}
+
+		function handleDragOver(e: DragEvent) {
+			setIsDraggingOver(true);
+			e.preventDefault();
+			e.stopPropagation();
+			if (e.dataTransfer) e.dataTransfer.dropEffect = "copy";
+		}
+
+		function handleDrop(e: DragEvent) {
+			track("Drop");
+			e.preventDefault();
+			e.stopPropagation();
+			setIsDraggingOver(false);
+			onUpload(e.dataTransfer?.files[0]);
+		}
+
+		function handlePaste(e: ClipboardEvent) {
+			track("Paste");
+			onUpload(e.clipboardData?.files[0]);
+		}
+
 		addEventListener("paste", handlePaste);
 		addEventListener("drop", handleDrop);
 		addEventListener("dragover", handleDragOver);
@@ -154,15 +115,9 @@ export default function Home() {
 			removeEventListener("dragover", handleDragOver);
 			removeEventListener("dragleave", handleDragLeave);
 		};
-	});
+	}, []);
 
-	async function handlePaste(e: ClipboardEvent) {
-		track("Paste");
-		const file = e.clipboardData?.files?.[0];
-		uploadImage(file);
-	}
-
-	async function handleInputChange(e: React.ChangeEvent<HTMLInputElement>) {
+	function handleInputChange(e: React.ChangeEvent<HTMLInputElement>) {
 		track("Upload");
 		const file = e.target.files?.[0];
 		e.target.value = "";
@@ -266,19 +221,13 @@ export default function Home() {
 						<>
 							<Section
 								finished={state.status === "success"}
-								content={
-									state.status === "success"
-										? state.result.description
-										: object?.description
-								}
+								content={state.result.description}
 							>
 								Description
 							</Section>
 							<Section
 								finished={state.status === "success"}
-								content={
-									state.status === "success" ? state.result.text : object?.text
-								}
+								content={state.result.text}
 							>
 								Text
 							</Section>
@@ -306,12 +255,12 @@ export default function Home() {
 	);
 }
 
-function formatErrorMessage(error: Error): string {
-	const message = error.message?.trim();
+function formatErrorMessage(error: unknown): string {
+	const message = error instanceof Error ? error.message.trim() : "";
 
 	if (
 		!message ||
-		message === "Failed to fetch the response." ||
+		error instanceof SyntaxError ||
 		message.startsWith("<") ||
 		message.length > 200
 	) {
@@ -323,18 +272,6 @@ function formatErrorMessage(error: Error): string {
 	}
 
 	return message;
-}
-
-function toBase64(file: File | Blob): Promise<string> {
-	return new Promise((resolve, reject) => {
-		const reader = new FileReader();
-		reader.readAsDataURL(file);
-		reader.onload = () => {
-			if (typeof reader.result !== "string") return;
-			resolve(reader.result);
-		};
-		reader.onerror = (error) => reject(error);
-	});
 }
 
 function useCopy() {

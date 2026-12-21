@@ -1,32 +1,32 @@
-import { createTextStreamResponse, Output, streamText, toTextStream } from "ai";
-import { isSupportedImageType, schema } from "@/app/utils";
+import { createTextStreamResponse, Output, streamText } from "ai";
+import { isSupportedImageType, MAX_UPLOAD_BYTES } from "@/app/utils";
+import { schema, type Extraction, type ExtractionEvent } from "./schema";
 
 const systemPrompt = `Analyze this image for a fast alt-text and OCR utility.
 DESCRIPTION: Write one concrete sentence of at most 30 words. Describe what the image is; do not quote or summarize its written content.
 OCR: First identify the single primary content object. Transcribe every legible word and number inside that object, preserving useful line breaks. If the image is a screenshot, exclude app or browser chrome outside the primary post, email, document, code pane, card, or chart: status bars, navigation, sidebars, controls, recommendations, engagement counts, and unrelated panels. If there is no distinct focal object, transcribe all legible text. Never replace visible text with a summary.`;
 
 export async function POST(req: Request) {
-	const base64 = await req.json();
-	if (typeof base64 !== "string")
-		return new Response("Invalid image data", { status: 400 });
-
-	// roughly 4.5MB in base64
-	if (base64.length > 6_464_471) {
-		return new Response("Image too large, maximum file size is 4.5MB.", {
-			status: 400,
-		});
-	}
-
-	const { mediaType, image } = decodeBase64Image(base64);
-
-	if (!mediaType || !image)
-		return new Response("Invalid image data", { status: 400 });
-
+	const mediaType = req.headers.get("content-type") ?? "";
 	if (!isSupportedImageType(mediaType)) {
 		return new Response(
 			"Unsupported format. Only JPEG, PNG, GIF, and WEBP files are supported.",
-			{ status: 400 },
+			{ status: 400 }
 		);
+	}
+
+	if (Number(req.headers.get("content-length")) > MAX_UPLOAD_BYTES) {
+		return new Response("Image exceeds the 4 MB upload limit.", {
+			status: 413,
+		});
+	}
+
+	const image = new Uint8Array(await req.arrayBuffer());
+	if (!image.length) return new Response("Invalid image data", { status: 400 });
+	if (image.length > MAX_UPLOAD_BYTES) {
+		return new Response("Image exceeds the 4 MB upload limit.", {
+			status: 413,
+		});
 	}
 
 	const result = streamText({
@@ -59,16 +59,34 @@ export async function POST(req: Request) {
 		],
 	});
 
+	// Send only new characters, not a growing snapshot on every token.
+	const sent = { description: 0, text: 0 };
+	const stream = result.partialOutputStream.pipeThrough(
+		new TransformStream<Partial<Extraction>, string>({
+			transform(partial, controller) {
+				for (const field of ["description", "text"] as const) {
+					const value = partial[field];
+					if (!value || value.length <= sent[field]) continue;
+					controller.enqueue(
+						encode({ field, delta: value.slice(sent[field]) })
+					);
+					sent[field] = value.length;
+				}
+			},
+			async flush(controller) {
+				// Only a complete, schema-validated output can finish the upload.
+				const output = await Promise.resolve(result.output).catch(() => null);
+				if (output) controller.enqueue(encode({ result: output }));
+			},
+		})
+	);
+
 	return createTextStreamResponse({
-		stream: toTextStream({ stream: result.stream }),
+		stream,
+		headers: { "Content-Type": "application/x-ndjson" },
 	});
 }
 
-function decodeBase64Image(dataString: string) {
-	const matches = dataString.match(/^data:([A-Za-z-+\/]+);base64,(.+)$/);
-
-	return {
-		mediaType: matches?.[1],
-		image: matches?.[2],
-	};
+function encode(event: ExtractionEvent) {
+	return JSON.stringify(event) + "\n";
 }

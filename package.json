@@ -10,7 +10,6 @@
 	},
 	"dependencies": {
 		"@ai-sdk/openai": "^4.0.131",
-		"@ai-sdk/react": "4.0.197",
 		"@tabler/icons-react": "^3.35.0",
 		"@vercel/analytics": "^1.6.1",
 		"ai": "7.1.2",
